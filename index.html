@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sudoku Solver — Constraint Propagation Demo</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Courier New', monospace;
+    background: #f5f4f0;
+    color: #1a1a1a;
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    padding: 2rem 1rem;
+  }
+  #root { max-width: 760px; width: 100%; }
+  .title {
+    font-size: 12px;
+    color: #888;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    margin-bottom: 1.5rem;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2rem;
+    align-items: start;
+  }
+  .board-wrap { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+
+  table.board { border-collapse: collapse; border: 2.5px solid #1a1a1a; }
+  table.board td {
+    width: 48px; height: 48px;
+    text-align: center; vertical-align: middle;
+    font-size: 20px; font-weight: 600;
+    border: 0.5px solid #bbb;
+    color: #1a1a1a;
+    transition: background 0.2s;
+    position: relative;
+  }
+  table.board td.thick-right  { border-right:  2.5px solid #1a1a1a; }
+  table.board td.thick-bottom { border-bottom: 2.5px solid #1a1a1a; }
+
+  /* given: bold black */
+  table.board td.given { color: #1a1a1a; font-weight: 700; }
+
+  /* propagated: blue */
+  table.board td.solved { color: #1a6fdb; font-weight: 600; }
+
+  /* active trigger cell: yellow highlight */
+  table.board td.active {
+    background: #fff3c4;
+    color: #7a5000;
+  }
+
+  /* newly resolved: green highlight */
+  table.board td.just-resolved {
+    background: #d4f0dc;
+    color: #1a6630;
+  }
+
+  /* candidate view */
+  table.board td.candidate-view {
+    font-size: 8px;
+    font-weight: 400;
+    line-height: 1.3;
+    color: #666;
+    padding: 3px;
+    white-space: pre;
+  }
+
+  .controls { display: flex; flex-direction: column; gap: 10px; }
+
+  .info-panel {
+    background: #eeecea;
+    border-radius: 8px;
+    padding: 14px 16px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: #555;
+    min-height: 90px;
+  }
+  .info-panel .label { font-size: 11px; color: #aaa; margin-bottom: 4px; }
+  .info-panel .msg { color: #1a1a1a; font-size: 13px; }
+  .step-badge {
+    display: inline-block;
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 99px;
+    background: #dbeafe;
+    color: #1a4faa;
+    margin-bottom: 6px;
+  }
+
+  button {
+    font-family: 'Courier New', monospace;
+    font-size: 13px;
+    padding: 9px 16px;
+    border: 1px solid #ccc;
+    border-radius: 8px;
+    background: #fff;
+    color: #1a1a1a;
+    cursor: pointer;
+    text-align: left;
+    transition: background 0.1s, border-color 0.1s;
+  }
+  button:hover { background: #f0efeb; border-color: #aaa; }
+  button.primary { border-color: #1a6fdb; color: #1a6fdb; }
+  button.primary:hover { background: #dbeafe; }
+
+  .legend {
+    display: flex; gap: 14px;
+    font-size: 11px; color: #666;
+    align-items: center; flex-wrap: wrap;
+  }
+  .legend span { display: flex; align-items: center; gap: 5px; }
+  .dot {
+    width: 11px; height: 11px;
+    border-radius: 2px; display: inline-block;
+  }
+  .dot-given  { background: #1a1a1a; }
+  .dot-solved { background: #1a6fdb; }
+  .dot-active { background: #fff3c4; border: 1px solid #e6c84a; }
+  .dot-new    { background: #d4f0dc; border: 1px solid #5ab872; }
+</style>
+</head>
+<body>
+<div id="root">
+  <div class="title">Sudoku Solver — Constraint Propagation Demo</div>
+  <div class="layout">
+    <div class="board-wrap">
+      <table class="board" id="board"></table>
+      <div class="legend">
+        <span><span class="dot dot-given"></span>given</span>
+        <span><span class="dot dot-solved"></span>propagated</span>
+        <span><span class="dot dot-active"></span>active cell</span>
+        <span><span class="dot dot-new"></span>newly resolved</span>
+      </div>
+    </div>
+    <div class="controls">
+      <div class="info-panel">
+        <div class="label">status</div>
+        <div class="msg" id="msg">Press <strong>step</strong> to watch constraint propagation in action.</div>
+      </div>
+      <button class="primary" onclick="doStep()">step →</button>
+      <button onclick="doSolve()">solve all</button>
+      <button onclick="toggleView()">toggle candidate view</button>
+      <button onclick="doReset()">reset</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const GIVEN = [
+  [5,3,0,0,7,0,0,0,0],
+  [6,0,0,1,9,5,0,0,0],
+  [0,9,8,0,0,0,0,6,0],
+  [8,0,0,0,6,0,0,0,3],
+  [4,0,0,8,0,3,0,0,1],
+  [7,0,0,0,2,0,0,0,6],
+  [0,6,0,0,0,0,2,8,0],
+  [0,0,0,4,1,9,0,0,5],
+  [0,0,0,0,8,0,0,7,9]
+];
+
+function initBoard() {
+  return GIVEN.map(row => row.map(v => v ? new Set([v]) : new Set([1,2,3,4,5,6,7,8,9])));
+}
+
+const givenMask = GIVEN.map(row => row.map(v => v !== 0));
+
+function getNeighbors(i, j) {
+  const res = [];
+  for (let jj = 0; jj < 9; jj++) if (jj !== j) res.push([i, jj]);
+  for (let ii = 0; ii < 9; ii++) if (ii !== i) res.push([ii, j]);
+  const bi = Math.floor(i / 3) * 3, bj = Math.floor(j / 3) * 3;
+  for (let ii = bi; ii < bi+3; ii++)
+    for (let jj = bj; jj < bj+3; jj++)
+      if (ii !== i || jj !== j) res.push([ii, jj]);
+  return res;
+}
+
+function buildSteps() {
+  const b = initBoard();
+  const allSteps = [];
+  const queue = [];
+  for (let i = 0; i < 9; i++)
+    for (let j = 0; j < 9; j++)
+      if (b[i][j].size === 1) queue.push([i, j]);
+
+  const visited = new Set();
+  while (queue.length) {
+    const [ci, cj] = queue.shift();
+    const key = `${ci},${cj}`;
+    if (visited.has(key)) continue;
+    visited.add(key);
+    if (b[ci][cj].size !== 1) continue;
+    const x = [...b[ci][cj]][0];
+    const affected = [], resolve = [];
+
+    for (const [ni, nj] of getNeighbors(ci, cj)) {
+      if (b[ni][nj].has(x)) {
+        const prev = b[ni][nj].size;
+        b[ni][nj].delete(x);
+        affected.push([ni, nj]);
+        if (b[ni][nj].size === 1 && prev > 1) {
+          resolve.push([ni, nj]);
+          queue.push([ni, nj]);
+        }
+      }
+    }
+    if (affected.length) {
+      allSteps.push({
+        trigger: [ci, cj], val: x, affected, resolve,
+        snapshot: b.map(row => row.map(s => new Set(s)))
+      });
+    }
+  }
+  return allSteps;
+}
+
+let board = initBoard();
+let steps = buildSteps();
+let stepIdx = 0;
+let candidateMode = false;
+
+function renderBoard(highlight, justRes) {
+  const tbl = document.getElementById('board');
+  tbl.innerHTML = '';
+  for (let i = 0; i < 9; i++) {
+    const tr = document.createElement('tr');
+    for (let j = 0; j < 9; j++) {
+      const td = document.createElement('td');
+      const cls = [];
+      if ((j+1) % 3 === 0 && j < 8) cls.push('thick-right');
+      if ((i+1) % 3 === 0 && i < 8) cls.push('thick-bottom');
+
+      const isJust = justRes && justRes.has(`${i},${j}`);
+      const isActive = highlight && highlight[0] === i && highlight[1] === j;
+
+      if (isActive) cls.push('active');
+      else if (isJust) cls.push('just-resolved');
+      else if (givenMask[i][j]) cls.push('given');
+      else if (board[i][j].size === 1) cls.push('solved');
+
+      if (candidateMode && board[i][j].size > 1) {
+        cls.push('candidate-view');
+        let s = '';
+        for (let k = 1; k <= 9; k++) {
+          s += board[i][j].has(k) ? k : '·';
+          if (k % 3 === 0 && k < 9) s += '\n'; else s += ' ';
+        }
+        td.textContent = s;
+      } else {
+        td.textContent = board[i][j].size === 1 ? [...board[i][j]][0] : '';
+      }
+      td.className = cls.join(' ');
+      tr.appendChild(td);
+    }
+    tbl.appendChild(tr);
+  }
+}
+
+function setMsg(html) { document.getElementById('msg').innerHTML = html; }
+
+function doStep() {
+  if (stepIdx >= steps.length) {
+    setMsg('Propagation complete — all cells resolved.');
+    renderBoard(null, null);
+    return;
+  }
+  const s = steps[stepIdx];
+  board = s.snapshot.map(row => row.map(x => new Set(x)));
+  const res = new Set(s.resolve.map(([a,b]) => `${a},${b}`));
+  renderBoard(s.trigger, res);
+  const badge = `<span class="step-badge">step ${stepIdx+1} / ${steps.length}</span><br>`;
+  const newMsg = s.resolve.length > 0
+    ? `, newly resolved <strong>${s.resolve.length}</strong> cell(s)`
+    : '';
+  setMsg(badge + `Cell (${s.trigger[0]},${s.trigger[1]}) = <strong>${s.val}</strong> → ruled out from <strong>${s.affected.length}</strong> neighbor(s)` + newMsg + '.');
+  stepIdx++;
+}
+
+function doSolve() {
+  if (steps.length) {
+    const last = steps[steps.length - 1];
+    board = last.snapshot.map(row => row.map(x => new Set(x)));
+  }
+  stepIdx = steps.length;
+  renderBoard(null, null);
+  setMsg(`<span class="step-badge">solved</span><br>All <strong>${steps.length}</strong> propagation steps applied. Solved by constraint propagation alone — no backtracking needed.`);
+}
+
+function toggleView() {
+  candidateMode = !candidateMode;
+  renderBoard(null, null);
+  setMsg(candidateMode
+    ? 'Candidate view: each cell shows remaining possible values (the <code>set</code> in <code>self.m[i][j]</code>).'
+    : 'Normal view.');
+}
+
+function doReset() {
+  board = initBoard();
+  stepIdx = 0;
+  candidateMode = false;
+  renderBoard(null, null);
+  setMsg('Reset. Press <strong>step</strong> to watch constraint propagation in action.');
+}
+
+renderBoard(null, null);
+</script>
+</body>
+</html>
